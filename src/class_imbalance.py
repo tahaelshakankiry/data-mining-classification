@@ -1,78 +1,98 @@
 
-import pandas as pd
+# =====================================================
+# class_imbalance.py
+# =====================================================
+
 import numpy as np
+import pandas as pd
 
 from sklearn.utils.class_weight import compute_class_weight
 
-
-# load training dataset
-
-train_df = pd.read_csv("data/UNSW_NB15_training-set.csv")
-
-y_train = train_df["attack_cat"]
-
-
-
-# display class distribution
-
-print("=" * 50)
-print("CLASS DISTRIBUTION")
-print("=" * 50)
-
-class_counts = y_train.value_counts()
-
-print(class_counts)
-
-
-# calculate class percentage
-
-class_percentages = (
-    y_train.value_counts(normalize=True) * 100
+from preprocessing import (
+    load_datasets,
+    split_features_target
 )
 
-print("\nClass percentages:")
-print(class_percentages.round(2))
+
+# =====================================================
+# 1. DISPLAY CLASS DISTRIBUTION
+# =====================================================
+
+def display_class_distribution(y_train):
+
+    class_counts = y_train.value_counts()
+
+    class_percentages = (
+        y_train.value_counts(normalize=True) * 100
+    )
+
+    distribution = pd.DataFrame({
+        "Count": class_counts,
+        "Percentage": class_percentages
+    })
+
+    print("\nClass Distribution:")
+    print(distribution.round(2))
+
+    return distribution
 
 
+# =====================================================
+# 2. CALCULATE CLASS WEIGHTS
+# =====================================================
 
-# calculate weights
+def calculate_class_weights(y_train):
 
+    classes = np.unique(y_train)
 
-classes = np.unique(y_train)
+    weights = compute_class_weight(
+        class_weight="balanced",
+        classes=classes,
+        y=y_train
+    )
 
-weights = compute_class_weight(
-    class_weight="balanced",
-    classes=classes,
-    y=y_train
-)
+    class_weights = dict(zip(classes, weights))
 
-class_weights = dict(zip(classes, weights))
-
-
-
-# display weights
-
-print("\nCalculated class weights:")
-
-for category, weight in class_weights.items():
-
-    print(f"{category}: {weight:.4f}")
+    return class_weights
 
 
+# =====================================================
+# 3. DISPLAY CLASS WEIGHTS
+# =====================================================
 
-# final summary
+def display_class_weights(class_weights):
+
+    print("\nCalculated Class Weights:")
+
+    for category, weight in class_weights.items():
+
+        print(f"{category}: {weight:.4f}")
 
 
-print("\n" + "=" * 50)
-print("CLASS IMBALANCE ANALYSIS COMPLETED")
-print("=" * 50)
+# =====================================================
+# 4. TEST CLASS IMBALANCE MODULE
+# =====================================================
 
-print("Number of classes:", len(classes))
+if __name__ == "__main__":
 
-print("Total training records:", len(y_train))
+    train_df, test_df = load_datasets()
 
-print("Highest class count:", class_counts.max())
+    X_train, y_train, X_test, y_test = (
+        split_features_target(train_df, test_df)
+    )
 
-print("Lowest class count:", class_counts.min())
+    distribution = display_class_distribution(
+        y_train
+    )
 
-print("Class weights calculated successfully!")
+    class_weights = calculate_class_weights(
+        y_train
+    )
+
+    display_class_weights(class_weights)
+
+    print("\nNumber of classes:", len(class_weights))
+
+    print("Training records:", len(y_train))
+
+    print("\nClass imbalance analysis completed!")

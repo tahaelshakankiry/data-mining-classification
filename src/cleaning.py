@@ -1,349 +1,317 @@
 
-import pandas as pd
+# ====================================================
+# cleaning.py
+# ====================================================
+
 import numpy as np
+import pandas as pd
 
 
-# =====================================================
-# 1. LOAD THE DATASETS
-# =====================================================
+TARGET_COLUMN = "attack_cat"
 
-train_df = pd.read_csv("data/UNSW_NB15_training-set.csv")
-test_df = pd.read_csv("data/UNSW_NB15_testing-set.csv")
-
-print("=" * 60)
-print("DATASET INFORMATION")
-print("=" * 60)
-
-print("Training shape:", train_df.shape)
-print("Testing shape:", test_df.shape)
-
-
-# =====================================================
-# 2. CHECK MISSING VALUES
-# =====================================================
-
-print("\n" + "=" * 60)
-print("MISSING VALUES CHECK")
-print("=" * 60)
-
-train_missing = train_df.isnull().sum()
-test_missing = test_df.isnull().sum()
-
-print("\nTraining missing values:")
-print(train_missing[train_missing > 0])
-
-print("Total missing values in training:", train_missing.sum())
-
-print("\nTesting missing values:")
-print(test_missing[test_missing > 0])
-
-print("Total missing values in testing:", test_missing.sum())
-
-
-# =====================================================
-# 3. CHECK INFINITE VALUES
-# =====================================================
-
-print("\n" + "=" * 60)
-print("INFINITE VALUES CHECK")
-print("=" * 60)
-
-train_numeric = train_df.select_dtypes(include="number")
-test_numeric = test_df.select_dtypes(include="number")
-
-train_inf = np.isinf(train_numeric).sum().sum()
-test_inf = np.isinf(test_numeric).sum().sum()
-
-print("Infinite values in training:", train_inf)
-print("Infinite values in testing:", test_inf)
-
-
-# =====================================================
-# 4. CHECK DUPLICATE RECORDS
-# =====================================================
-
-print("\n" + "=" * 60)
-print("DUPLICATE RECORDS CHECK")
-print("=" * 60)
-
-# Exact duplicates including ID
-train_duplicates = train_df.duplicated().sum()
-test_duplicates = test_df.duplicated().sum()
-
-print("Exact training duplicates:", train_duplicates)
-print("Exact testing duplicates:", test_duplicates)
-
-# Duplicates after excluding ID
-train_without_id = train_df.drop(columns=["id"], errors="ignore")
-test_without_id = test_df.drop(columns=["id"], errors="ignore")
-
-train_duplicates_no_id = train_without_id.duplicated().sum()
-test_duplicates_no_id = test_without_id.duplicated().sum()
-
-print("\nTraining duplicates excluding ID:",
-      train_duplicates_no_id)
-
-print("Testing duplicates excluding ID:",
-      test_duplicates_no_id)
-
-
-# =====================================================
-# 5. CHECK CONSTANT COLUMNS
-# =====================================================
-
-print("\n" + "=" * 60)
-print("CONSTANT COLUMNS CHECK")
-print("=" * 60)
-
-constant_columns = [
-    col for col in train_df.columns
-    if train_df[col].nunique(dropna=False) <= 1
+EXCLUDED_COLUMNS = [
+    "id",
+    "label",
+    "attack_cat"
 ]
 
-if constant_columns:
-    print("Constant columns found:", constant_columns)
-else:
-    print("No constant columns found.")
-
-
-# =====================================================
-# 6. CHECK DATA TYPES
-# =====================================================
-
-print("\n" + "=" * 60)
-print("DATA TYPES CHECK")
-print("=" * 60)
-
-print(train_df.dtypes)
-
-print("\nCategorical columns:")
-
-categorical_columns = train_df.select_dtypes(
-    include=["object", "category"]
-).columns.tolist()
-
-print(categorical_columns)
-
-print("\nNumerical columns:")
-
-numeric_columns = train_df.select_dtypes(
-    include="number"
-).columns.tolist()
-
-print(numeric_columns)
-
-
-# =====================================================
-# 7. CHECK CATEGORICAL VALUES
-# =====================================================
-
-print("\n" + "=" * 60)
-print("CATEGORICAL VALUES CHECK")
-print("=" * 60)
-
-for col in categorical_columns:
-
-    print(f"\nColumn: {col}")
-
-    print("Number of unique values:",
-          train_df[col].nunique())
-
-    print("Most common values:")
-
-    print(train_df[col].value_counts().head(15))
-
-    # Check for leading/trailing whitespace
-    string_values = train_df[col].dropna().astype(str)
-
-    whitespace_count = (
-        string_values != string_values.str.strip()
-    ).sum()
-
-    print("Values with extra spaces:", whitespace_count)
-
-
-# =====================================================
-# 8. CHECK INVALID NEGATIVE VALUES
-# =====================================================
-
-print("\n" + "=" * 60)
-print("NEGATIVE VALUES CHECK")
-print("=" * 60)
-
-# Features that should not contain negative values
-non_negative_features = [
+# Features selected for outlier investigation
+OUTLIER_FEATURES = [
     "dur",
     "spkts",
     "dpkts",
     "sbytes",
     "dbytes",
     "rate",
-    "sttl",
-    "dttl",
     "sload",
-    "dload",
-    "sloss",
-    "dloss",
-    "sinpkt",
-    "dinpkt",
-    "sjit",
-    "djit",
-    "swin",
-    "stcpb",
-    "dtcpb",
-    "dwin",
-    "tcprtt",
-    "synack",
-    "ackdat",
-    "smean",
-    "dmean",
-    "trans_depth",
-    "response_body_len"
+    "dload"
 ]
 
-for col in non_negative_features:
-
-    if col in train_df.columns:
-
-        negative_count = (train_df[col] < 0).sum()
-
-        if negative_count > 0:
-            print(f"{col}: {negative_count} negative values")
-
-if not any(
-    (train_df[col] < 0).any()
-    for col in non_negative_features
-    if col in train_df.columns
-):
-    print("No negative values found in checked features.")
+IQR_MULTIPLIER = 3.0
 
 
 # =====================================================
-# 9. CHECK OUTLIERS USING IQR
+# 1. DATA QUALITY AUDIT
 # =====================================================
 
-print("\n" + "=" * 60)
-print("OUTLIER CHECK")
-print("=" * 60)
+def audit_data(df, dataset_name):
 
-# Exclude identifiers and target columns
-features_for_outliers = train_df.drop(
-    columns=["id", "label", "attack_cat"],
-    errors="ignore"
-)
+    print("\n" + "=" * 55)
+    print(f"DATA QUALITY AUDIT: {dataset_name}")
+    print("=" * 55)
 
-numeric_for_outliers = features_for_outliers.select_dtypes(
-    include="number"
-)
+    print("Dataset shape:", df.shape)
 
-for col in numeric_for_outliers.columns:
+    print("\nMissing values:")
+    missing = df.isnull().sum()
 
-    Q1 = numeric_for_outliers[col].quantile(0.25)
+    print(missing[missing > 0])
 
-    Q3 = numeric_for_outliers[col].quantile(0.75)
+    if missing.sum() == 0:
+        print("No missing values found.")
+
+    numeric_df = df.select_dtypes(include=["number"])
+
+    infinite_count = np.isinf(numeric_df).sum().sum()
+
+    print("\nInfinite values:", infinite_count)
+
+    print("\nExact duplicates:", df.duplicated().sum())
+
+    if "id" in df.columns:
+
+        print(
+            "Duplicates excluding ID:",
+            df.drop(columns=["id"]).duplicated().sum()
+        )
+
+    constant_columns = [
+        col for col in df.columns
+        if df[col].nunique(dropna=False) <= 1
+    ]
+
+    print("\nConstant columns:", constant_columns)
+
+
+# =====================================================
+# 2. CLEAN TEXT VALUES
+# =====================================================
+
+def clean_text_values(df):
+
+    df = df.copy()
+
+    text_columns = df.select_dtypes(
+        include=["object", "category"]
+    ).columns
+
+    for col in text_columns:
+
+        df[col] = df[col].apply(
+            lambda x: x.strip() if isinstance(x, str) else x
+        )
+
+        df[col] = df[col].replace("", np.nan)
+
+    return df
+
+
+# =====================================================
+# 3. HANDLE INFINITE VALUES
+# =====================================================
+
+def handle_infinite_values(df):
+
+    df = df.copy()
+
+    numeric_columns = df.select_dtypes(
+        include=["number"]
+    ).columns
+
+    df[numeric_columns] = df[numeric_columns].replace(
+        [np.inf, -np.inf],
+        np.nan
+    )
+
+    return df
+
+
+# =====================================================
+# 4. REMOVE CONSTANT INPUT FEATURES
+# =====================================================
+
+def remove_constant_features(train_df, test_df):
+
+    feature_columns = [
+        col for col in train_df.columns
+        if col not in EXCLUDED_COLUMNS
+    ]
+
+    constant_columns = [
+        col for col in feature_columns
+        if train_df[col].nunique(dropna=False) <= 1
+    ]
+
+    if constant_columns:
+
+        print("\nRemoving constant features:", constant_columns)
+
+        train_df = train_df.drop(columns=constant_columns)
+        test_df = test_df.drop(columns=constant_columns)
+
+    return train_df, test_df
+
+
+# =====================================================
+# 5. REMOVE SAME-LABEL DUPLICATES
+# =====================================================
+
+def remove_duplicate_records(train_df):
+
+    train_df = train_df.copy()
+
+    feature_columns = [
+        col for col in train_df.columns
+        if col not in EXCLUDED_COLUMNS
+    ]
+
+    # Features + attack category define a duplicate
+    duplicate_columns = feature_columns + [TARGET_COLUMN]
+
+    before = len(train_df)
+
+    train_df = train_df.drop_duplicates(
+        subset=duplicate_columns,
+        keep="first"
+    )
+
+    removed = before - len(train_df)
+
+    print("\nDuplicate removal:")
+    print("Records before:", before)
+    print("Duplicate records removed:", removed)
+    print("Records remaining:", len(train_df))
+
+    return train_df
+
+
+# =====================================================
+# 6. REMOVE OUTLIERS USING TRAINING IQR BOUNDS
+# =====================================================
+
+def remove_outliers(train_df):
+
+    train_df = train_df.copy()
+
+    selected_features = [
+        col for col in OUTLIER_FEATURES
+        if col in train_df.columns
+    ]
+
+    if not selected_features:
+        print("\nNo selected outlier features found.")
+        return train_df
+
+    # Learn IQR bounds from training data only
+    Q1 = train_df[selected_features].quantile(0.25)
+    Q3 = train_df[selected_features].quantile(0.75)
 
     IQR = Q3 - Q1
 
-    lower_bound = Q1 - 1.5 * IQR
+    lower_bounds = Q1 - IQR_MULTIPLIER * IQR
+    upper_bounds = Q3 + IQR_MULTIPLIER * IQR
 
-    upper_bound = Q3 + 1.5 * IQR
+    # A row is flagged if ANY selected feature is outside its bounds
+    outlier_mask = (
+        (train_df[selected_features] < lower_bounds) |
+        (train_df[selected_features] > upper_bounds)
+    ).any(axis=1)
 
-    outliers = (
-        (numeric_for_outliers[col] < lower_bound) |
-        (numeric_for_outliers[col] > upper_bound)
-    ).sum()
+    before = len(train_df)
+    removed_df = train_df[outlier_mask].copy()
 
-    if outliers > 0:
+    print("\nOutlier removal:")
+    print("Detection method: IQR")
+    print("IQR multiplier:", IQR_MULTIPLIER)
+    print("Features examined:", selected_features)
+    print("Potential outlier rows:", len(removed_df))
 
-        print(f"\nFeature: {col}")
+    if not removed_df.empty:
 
-        print("Lower bound:", lower_bound)
+        print("\nOutlier records by attack category:")
+        print(removed_df[TARGET_COLUMN].value_counts())
 
-        print("Upper bound:", upper_bound)
+    # Remove flagged rows
+    train_df = train_df[~outlier_mask].copy()
 
-        print("Potential outliers:", outliers)
+    print("\nOutlier records removed:", before - len(train_df))
+    print("Records remaining:", len(train_df))
 
-
-# =====================================================
-# 10. CHECK TARGET LABELS
-# =====================================================
-
-print("\n" + "=" * 60)
-print("TARGET LABELS CHECK")
-print("=" * 60)
-
-print("\nTraining attack categories:")
-print(train_df["attack_cat"].value_counts())
-
-print("\nTesting attack categories:")
-print(test_df["attack_cat"].value_counts())
-
-print("\nTraining missing target values:")
-print(train_df["attack_cat"].isnull().sum())
-
-print("\nTesting missing target values:")
-print(test_df["attack_cat"].isnull().sum())
-
-
-# Check consistency between label and attack_cat
-
-train_inconsistent = (
-    ((train_df["label"] == 0) &
-     (train_df["attack_cat"] != "Normal")) |
-
-    ((train_df["label"] == 1) &
-     (train_df["attack_cat"] == "Normal"))
-)
-
-test_inconsistent = (
-    ((test_df["label"] == 0) &
-     (test_df["attack_cat"] != "Normal")) |
-
-    ((test_df["label"] == 1) &
-     (test_df["attack_cat"] == "Normal"))
-)
-
-print("\nInconsistent training target records:",
-      train_inconsistent.sum())
-
-print("Inconsistent testing target records:",
-      test_inconsistent.sum())
+    return train_df
 
 
 # =====================================================
-# 11. COMPARE TRAINING AND TESTING COLUMNS
+# 7. MAIN CLEANING FUNCTION
 # =====================================================
 
-print("\n" + "=" * 60)
-print("TRAINING / TESTING SCHEMA CHECK")
-print("=" * 60)
+def clean_datasets(train_df, test_df):
 
-train_columns = set(train_df.columns)
+    train_df = train_df.copy()
+    test_df = test_df.copy()
 
-test_columns = set(test_df.columns)
+    print("\nORIGINAL TRAINING DISTRIBUTION:")
+    print(train_df[TARGET_COLUMN].value_counts())
 
-print("Columns missing from testing:",
-      train_columns - test_columns)
+    audit_data(train_df, "TRAINING DATA")
+    audit_data(test_df, "TESTING DATA")
 
-print("Extra columns in testing:",
-      test_columns - train_columns)
+    # Clean formatting
+    train_df = clean_text_values(train_df)
+    test_df = clean_text_values(test_df)
 
-print("\nTraining and testing column order matches:",
-      train_df.columns.equals(test_df.columns))
+    # Replace infinite values
+    train_df = handle_infinite_values(train_df)
+    test_df = handle_infinite_values(test_df)
+
+    # Remove constant features using training data
+    train_df, test_df = remove_constant_features(
+        train_df,
+        test_df
+    )
+
+    # Check target values
+    if train_df[TARGET_COLUMN].isnull().any():
+        raise ValueError("Training target contains missing values.")
+
+    if test_df[TARGET_COLUMN].isnull().any():
+        raise ValueError("Testing target contains missing values.")
+
+    # Remove duplicates from training only
+    train_df = remove_duplicate_records(train_df)
+
+    # Remove training outliers
+    train_df = remove_outliers(train_df)
+
+    # Verify feature columns
+    if set(train_df.columns) != set(test_df.columns):
+        raise ValueError("Training and testing columns do not match.")
+
+    test_df = test_df[train_df.columns]
+
+    print("\nFINAL TRAINING DISTRIBUTION:")
+    print(train_df[TARGET_COLUMN].value_counts())
+
+    print("\n" + "=" * 55)
+    print("CLEANING COMPLETED")
+    print("=" * 55)
+
+    print("Training shape:", train_df.shape)
+    print("Testing shape:", test_df.shape)
+
+    return train_df, test_df
 
 
 # =====================================================
-# 12. FINAL SUMMARY
+# 8. TEST CLEANING MODULE
 # =====================================================
 
-print("\n" + "=" * 60)
-print("CLEANING AUDIT COMPLETED")
-print("=" * 60)
+if __name__ == "__main__":
 
-print("Original training shape:", train_df.shape)
+    from pathlib import Path
 
-print("Original testing shape:", test_df.shape)
+    project_dir = Path(__file__).resolve().parent.parent
 
-print("No original dataset was modified.")
+    train_df = pd.read_csv(
+        project_dir / "data" / "UNSW_NB15_training-set.csv"
+    )
 
-print("Review the results before applying cleaning operations.")
+    test_df = pd.read_csv(
+        project_dir / "data" / "UNSW_NB15_testing-set.csv"
+    )
+
+    train_df, test_df = clean_datasets(
+        train_df,
+        test_df
+    )
+
+    print("\nCleaning module tested successfully!")
